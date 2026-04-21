@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CRM Inmobiliario | Panel de Control</title>
+
+    <!-- 1. Tailwind CSS para los estilos -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- 2. FontAwesome para los iconos -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- 3. React y ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- 4. Babel para compilar JSX en el navegador -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- 
+      ======================================================================
+      CONFIGURACIÓN DE FIREBASE (Credenciales Reales)
+      ======================================================================
+    -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script>
+      const firebaseConfig = {
+        apiKey: "AIzaSyAU-K63h5Us6OJsvwbW62VcQftWz8BgijU",
+        authDomain: "seguimiento-2cf80.firebaseapp.com",
+        projectId: "seguimiento-2cf80",
+        storageBucket: "seguimiento-2cf80.firebasestorage.app",
+        messagingSenderId: "358463734425",
+        appId: "1:358463734425:web:fc31a5c8a479c5509cee08",
+        measurementId: "G-LYDQJQ5RB0"
+      };
+      // Inicializar Firebase
+      firebase.initializeApp(firebaseConfig);
+      const db = firebase.firestore();
+    </script>
+</head>
+<body class="bg-slate-50">
+    
+    <!-- Contenedor donde React inyectará la aplicación -->
+    <div id="root"></div>
+
+    <!-- Script principal de la Aplicación -->
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // --- DATOS DE PRUEBA (Mock Data) ---
+        // Cuando conectes Firebase, borrarás esto y cargarás desde db.collection('clientes').get()
+        const MOCK_CLIENTS = [
+          {
+            id: '1',
+            name: 'Carolina Fuentes',
+            type: 'Comprador',
+            phone: '+56 9 1234 5678',
+            budget: '3500 UF',
+            stage: 'Evaluación Crediticia',
+            health: 'yellow',
+            notes: 'Esperando respuesta de pre-aprobación del Banco Santander.',
+            tasks: [
+              { id: 't1', text: 'Solicitar 6 últimas liquidaciones', completed: true },
+              { id: 't2', text: 'Llamar a ejecutivo del banco', completed: false }
+            ],
+            lastUpdate: '2023-10-25'
+          },
+          {
+            id: '2',
+            name: 'Roberto Gómez',
+            type: 'Vendedor',
+            phone: '+56 9 8765 4321',
+            budget: '5200 UF',
+            stage: 'Gestión Comercial',
+            health: 'green',
+            notes: 'Propiedad en Las Condes publicada. Buenas visitas este fin de semana.',
+            tasks: [
+              { id: 't3', text: 'Subir fotos a portal inmobiliario', completed: true },
+              { id: 't4', text: 'Agendar visita con interesado del domingo', completed: false }
+            ],
+            lastUpdate: '2023-10-26'
+          },
+          {
+            id: '3',
+            name: 'María Paz Valdés',
+            type: 'Comprador',
+            phone: '+56 9 5555 4444',
+            budget: '2800 UF',
+            stage: 'Cierre legal',
+            health: 'red',
+            notes: 'Problema en Estudio de Títulos. Propiedad tiene embargo pendiente.',
+            tasks: [
+              { id: 't5', text: 'Hablar con abogado para alzar embargo', completed: false }
+            ],
+            lastUpdate: '2023-10-24'
+          }
+        ];
+
+        const STAGES = ['Captación', 'Evaluación Crediticia', 'Búsqueda/Visitas', 'Gestión Comercial', 'Cierre legal', 'Finalizado'];
+        
+        const HEALTH_COLORS = {
+          green: { bg: 'bg-green-100', text: 'text-green-700', icon: <i className="fa-solid fa-circle-check text-green-600 text-xl"></i>, label: 'Al día / Avanzando' },
+          yellow: { bg: 'bg-yellow-100', text: 'text-yellow-700', icon: <i className="fa-solid fa-clock text-yellow-600 text-xl"></i>, label: 'En espera (Banco/CBR)' },
+          red: { bg: 'bg-red-100', text: 'text-red-700', icon: <i className="fa-solid fa-circle-exclamation text-red-600 text-xl"></i>, label: 'Bloqueado / Acción Urgente' }
+        };
+
+        // --- FUNCIONES DE FORMATO (Separador de Miles) ---
+        const formatNumber = (num) => {
+            if (num === '' || num === null || num === undefined || isNaN(num)) return '';
+            return new Intl.NumberFormat('es-CL').format(num);
+        };
+
+        const parseNumber = (str) => {
+            const val = str.toString().replace(/\D/g, '');
+            return val === '' ? '' : parseInt(val, 10);
+        };
+
+        function CRMRealStateApp() {
+          // --- ESTADOS ---
+          const [clients, setClients] = useState(MOCK_CLIENTS);
+          const [searchTerm, setSearchTerm] = useState('');
+          const [filterType, setFilterType] = useState('Todos');
+          
+          const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+          const [selectedClient, setSelectedClient] = useState(null);
+          const [newTaskText, setNewTaskText] = useState('');
+
+          const [newClient, setNewClient] = useState({
+            name: '', type: 'Comprador', phone: '', budget: '', stage: 'Captación', health: 'green', notes: ''
+          });
+
+          // --- CONEXIÓN A FIREBASE ---
+          useEffect(() => {
+            try {
+              // Conecta a tu base de datos real
+              if (!firebaseConfig.apiKey.includes("TU_API_KEY")) {
+                const unsubscribe = db.collection("clientes").onSnapshot((snapshot) => {
+                  const clientsData = snapshot.docs.map(doc => ({
+                    id: doc.id,
+                    ...doc.data()
+                  }));
+                  setClients(clientsData);
+                });
+                return () => unsubscribe();
+              }
+            } catch (error) {
+              console.log("Esperando configuración de Firebase...");
+            }
+          }, []);
+
+          // Estado del Simulador Crediticio (Adaptado a Excel Chileno)
+          const [sim, setSim] = useState({
+            valorUF: 39724, // Valor de respaldo si falla la API
+            rentaFija: 1500000,
+            bonos: 0,
+            deudaAuto: 0,
+            deudaConsumo: 0,
+            deudaOtros: 0,
+            propiedadUF: 2500,
+            piePorcentajeSimulacion: 20, // Para el calculo del dividendo a simular
+            tasaAnual: 5.0,
+            plazoAnos: 20
+          });
+          const [simResult, setSimResult] = useState(null);
+
+          // --- API MINDICADOR.CL (Obtener UF del día) ---
+          useEffect(() => {
+            const fetchUF = async () => {
+              try {
+                const response = await fetch('https://mindicador.cl/api/uf');
+                const data = await response.json();
+                if (data && data.serie && data.serie.length > 0) {
+                  const valorUfHoy = data.serie[0].valor;
+                  setSim(prevSim => ({ ...prevSim, valorUF: Math.round(valorUfHoy) })); // Redondeamos para mayor limpieza
+                }
+              } catch (error) {
+                console.error("Error al conectar con mindicador.cl, se usará el valor de respaldo.", error);
+              }
+            };
+            fetchUF();
+          }, []);
+
+          // Lógica del simulador (Modelo Excel Inmobiliario Chileno)
+          useEffect(() => {
+            // Convierte inputs a números de manera segura para el cálculo
+            const vUF = Number(sim.valorUF) || 0;
+            const rFija = Number(sim.rentaFija) || 0;
+            const rBonos = Number(sim.bonos) || 0;
+            const dAuto = Number(sim.deudaAuto) || 0;
+            const dConsumo = Number(sim.deudaConsumo) || 0;
+            const dOtros = Number(sim.deudaOtros) || 0;
+            const pUF = Number(sim.propiedadUF) || 0;
+
+            // 1. Cálculo de Renta (Castigo 80% a Bonos)
+            const rentaVariable = rBonos * 0.8;
+            const rentaFinal = rFija + rentaVariable;
+            
+            // 2. Cálculo de Deudas
+            const totalDeudas = dAuto + dConsumo + dOtros;
+            
+            // 3. Capacidad Máxima de Pago (25% de la renta libre)
+            const rentaDisponible = rentaFinal - totalDeudas;
+            const dividendoMaximoCLP = rentaDisponible > 0 ? rentaDisponible * 0.25 : 0;
+            const dividendoMaximoUF = vUF > 0 ? (dividendoMaximoCLP / vUF) : 0;
+
+            // 4. Valor Propiedad y Escenarios de Pie (Como en tu Excel)
+            const dptoPesos = pUF * vUF;
+            const opcionesPie = [10, 15, 20].map(pct => ({
+              pct,
+              uf: pUF * (pct / 100),
+              pesos: dptoPesos * (pct / 100)
+            }));
+
+            // 5. Simulación del Crédito a pedir (para cruzarlo con su capacidad)
+            const montoCreditoUF = pUF * (1 - (sim.piePorcentajeSimulacion / 100));
+            const montoCreditoCLP = montoCreditoUF * vUF;
+            const tasaMensual = (sim.tasaAnual / 100) / 12;
+            const meses = sim.plazoAnos * 12;
+            
+            let dividendoPropiedadCLP = 0;
+            if(tasaMensual > 0 && meses > 0) {
+               dividendoPropiedadCLP = montoCreditoCLP * (tasaMensual * Math.pow(1 + tasaMensual, meses)) / (Math.pow(1 + tasaMensual, meses) - 1);
+            } else if(meses > 0) {
+               dividendoPropiedadCLP = montoCreditoCLP / meses;
+            }
+            const dividendoPropiedadUF = vUF > 0 ? (dividendoPropiedadCLP / vUF) : 0;
+
+            // 6. Evaluación de Elegibilidad
+            const esElegible = (dividendoPropiedadCLP <= dividendoMaximoCLP) && (dividendoMaximoCLP > 0);
+            
+            setSimResult({
+              rentaVariable, rentaFinal, totalDeudas, dividendoMaximoCLP, dividendoMaximoUF,
+              dptoPesos, opcionesPie, dividendoPropiedadCLP, dividendoPropiedadUF, esElegible
+            });
+          }, [sim]);
+
+          // --- FUNCIONES (CRUD y Tareas) ---
+          
+          const handleAddClient = async (e) => {
+            e.preventDefault();
+            const clientToAdd = {
+              ...newClient,
+              tasks: [],
+              lastUpdate: new Date().toISOString().split('T')[0]
+            };
+            
+            if (!firebaseConfig.apiKey.includes("TU_API_KEY")) {
+              // SI FIREBASE ESTÁ CONFIGURADO: Guardar en la nube
+              await db.collection("clientes").add(clientToAdd);
+            } else {
+              // MODO LOCAL (Antes de configurar Firebase)
+              setClients([...clients, { ...clientToAdd, id: Date.now().toString() }]);
+            }
+            
+            setIsAddModalOpen(false);
+            setNewClient({ name: '', type: 'Comprador', phone: '', budget: '', stage: 'Captación', health: 'green', notes: '' });
+          };
+
+          const handleUpdateClient = async (updatedClient) => {
+            if (!firebaseConfig.apiKey.includes("TU_API_KEY")) {
+              // SI FIREBASE ESTÁ CONFIGURADO: Actualizar en la nube
+              const clientData = { ...updatedClient };
+              delete clientData.id; // Firebase usa el ID como nombre de documento, no dentro del objeto
+              await db.collection("clientes").doc(updatedClient.id).update(clientData);
+            } else {
+               // MODO LOCAL
+              setClients(clients.map(c => c.id === updatedClient.id ? updatedClient : c));
+            }
+            
+            if (selectedClient && selectedClient.id === updatedClient.id) {
+              setSelectedClient(updatedClient);
+            }
+          };
+
+          const handleDeleteClient = async (id) => {
+            if (!firebaseConfig.apiKey.includes("TU_API_KEY")) {
+               // SI FIREBASE ESTÁ CONFIGURADO: Eliminar de la nube
+              await db.collection("clientes").doc(id).delete();
+            } else {
+               // MODO LOCAL
+              setClients(clients.filter(c => c.id !== id));
+            }
+            setSelectedClient(null);
+          };
+
+          const handleAddTask = (e) => {
+            if (e.key === 'Enter' && newTaskText.trim() !== '') {
+              const newTask = { id: Date.now().toString(), text: newTaskText, completed: false };
+              const updatedClient = {
+                ...selectedClient,
+                tasks: [...selectedClient.tasks, newTask]
+              };
+              handleUpdateClient(updatedClient);
+              setNewTaskText('');
+
+              // Disparador de Correo
+              const emailDestino = "recordatorios@miinmobiliaria.cl";
+              const emailSubject = encodeURIComponent(`NUEVA TAREA CRÍTICA: ${selectedClient.name}`);
+              const emailBody = encodeURIComponent(`Hola,\n\nSe ha asignado una nueva tarea para el cliente ${selectedClient.name}:\n\n📌 Tarea: ${newTaskText}\n📂 Etapa actual: ${selectedClient.stage}\n\nPor favor, ingresa al CRM para gestionarla.`);
+              
+              window.open(`mailto:${emailDestino}?subject=${emailSubject}&body=${emailBody}`, '_blank');
+            }
+          };
+
+          const handleToggleTask = (taskId) => {
+            const updatedClient = {
+              ...selectedClient,
+              tasks: selectedClient.tasks.map(t => t.id === taskId ? { ...t, completed: !t.completed } : t)
+            };
+            handleUpdateClient(updatedClient);
+          };
+
+          const handleDeleteTask = (taskId) => {
+            const updatedClient = {
+              ...selectedClient,
+              tasks: selectedClient.tasks.filter(t => t.id !== taskId)
+            };
+            handleUpdateClient(updatedClient);
+          };
+
+          // Filtros
+          const filteredClients = clients.filter(client => {
+            const matchesSearch = client.name.toLowerCase().includes(searchTerm.toLowerCase());
+            const matchesType = filterType === 'Todos' || client.type === filterType;
+            return matchesSearch && matchesType;
+          });
+
+          const stats = {
+            total: clients.length,
+            red: clients.filter(c => c.health === 'red').length,
+            yellow: clients.filter(c => c.health === 'yellow').length,
+            green: clients.filter(c => c.health === 'green').length,
+          };
+
+          const globalTasks = clients.flatMap(client => 
+            (client.tasks || [])
+              .filter(t => !t.completed)
+              .map(t => ({ ...t, clientName: client.name, clientId: client.id }))
+          );
+
+          // --- INTERFAZ VISUAL (Render) ---
+          return (
+            <div className="min-h-screen bg-slate-50 font-sans text-slate-800">
+              {/* HEADER NAVBAR */}
+              <header className="bg-white border-b border-slate-200 sticky top-0 z-10 shadow-sm">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex justify-between items-center">
+                  <div className="flex items-center gap-3">
+                    <i className="fa-solid fa-house text-indigo-600 text-2xl"></i>
+                    <h1 className="text-xl font-bold text-slate-900">Inmobiliaria CRM</h1>
+                  </div>
+                  <button 
+                    onClick={() => setIsAddModalOpen(true)}
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition-colors shadow-sm"
+                  >
+                    <i className="fa-solid fa-user-plus"></i> Nuevo Cliente
+                  </button>
+                </div>
+              </header>
+
+              <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+                
+                {/* MODULO 1: SIMULADOR CREDITICIO BANCARIO (REPLICA EXCEL) */}
+                <div className="bg-white rounded-xl shadow-sm border border-slate-200 mb-8 overflow-hidden">
+                  
+                  {/* Header Simulador */}
+                  <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row justify-between items-center gap-4">
+                    <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                      <i className="fa-solid fa-calculator text-indigo-600"></i> Evaluación Crediticia
+                    </h2>
+                    <div className="flex items-center gap-3 text-sm font-bold text-slate-700 bg-white px-3 py-1.5 rounded border border-slate-200 shadow-sm">
+                      <span>VALOR UF:</span>
+                      <input type="text" inputMode="numeric" value={formatNumber(sim.valorUF)} onChange={e => setSim({...sim, valorUF: parseNumber(e.target.value)})} className="w-24 bg-transparent outline-none text-indigo-700 text-right" />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col lg:flex-row">
+                    
+                    {/* Columna 1: Datos de Renta y Deudas */}
+                    <div className="p-6 lg:w-1/3 border-b lg:border-b-0 lg:border-r border-slate-200 bg-white space-y-5">
+                      <div>
+                        <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">1. Ingresos Mensuales</h3>
+                        <div className="space-y-3">
+                          <div className="flex justify-between items-center">
+                            <label className="text-sm font-semibold text-slate-600">Renta Fija ($)</label>
+                            <input type="text" inputMode="numeric" value={formatNumber(sim.rentaFija)} onChange={e => setSim({...sim, rentaFija: parseNumber(e.target.value)})} className="w-32 p-1.5 text-sm border border-slate-300 rounded focus:ring-indigo-500 outline-none text-right" />
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <label className="text-sm font-semibold text-slate-600" title="Se sumarán varios bonos aquí">Bonos Totales ($)</label>
+                            <input type="text" inputMode="numeric" value={formatNumber(sim.bonos)} onChange={e => setSim({...sim, bonos: parseNumber(e.target.value)})} className="w-32 p-1.5 text-sm border border-slate-300 rounded focus:ring-indigo-500 outline-none text-right" />
+                          </div>
+                          {simResult && (
+                            <div className="flex justify-between items-center pt-2 border-t border-slate-100">
+                              <label className="text-sm font-bold text-slate-800">Renta Final Evaluada</label>
+                              <span className="text-sm font-bold text-indigo-600">${Math.round(simResult.rentaFinal).toLocaleString('es-CL')}</span>
+                            </div>
+                          )}
+                          <p className="text-[10px] text-slate-400 text-right">*Variable considerada al 80%</p>
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">2. Carga Financiera (Deudas)</h3>
+                        <div className="space-y-2">
+                          <div className="flex justify-between items-center">
+                            <label className="text-xs text-slate-600">Cuota Auto ($)</label>
+                            <input type="text" inputMode="numeric" value={formatNumber(sim.deudaAuto)} onChange={e => setSim({...sim, deudaAuto: parseNumber(e.target.value)})} className="w-28 p-1 text-xs border border-slate-300 rounded outline-none text-right" />
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <label className="text-xs text-slate-600">Créditos de Consumo ($)</label>
+                            <input type="text" inputMode="numeric" value={formatNumber(sim.deudaConsumo)} onChange={e => setSim({...sim, deudaConsumo: parseNumber(e.target.value)})} className="w-28 p-1 text-xs border border-slate-300 rounded outline-none text-right" />
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <label className="text-xs text-slate-600">Otras deudas ($)</label>
+                            <input type="text" inputMode="numeric" value={formatNumber(sim.deudaOtros)} onChange={e => setSim({...sim, deudaOtros: parseNumber(e.target.value)})} className="w-28 p-1 text-xs border border-slate-300 rounded outline-none text-right" />
+                          </div>
+                          {simResult && (
+                            <div className="flex justify-between items-center pt-2">
+                              <label className="text-xs font-bold text-slate-700">Total Deudas</label>
+                              <span className="text-xs font-bold text-red-500">-${Math.round(simResult.totalDeudas).toLocaleString('es-CL')}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    
+                    {/* Columna 2: Simulador de la Propiedad Objetivo */}
+                    <div className="p-6 lg:w-1/3 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50 space-y-5 flex flex-col justify-between">
+                      <div>
+                        <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">3. Propiedad a Comprar</h3>
+                        <div className="space-y-4">
+                          <div>
+                            <label className="block text-sm font-bold text-slate-700 mb-1">Valor Dpto. (UF)</label>
+                            <input type="text" inputMode="numeric" value={formatNumber(sim.propiedadUF)} onChange={e => setSim({...sim, propiedadUF: parseNumber(e.target.value)})} className="w-full p-2 text-lg font-bold border border-slate-300 rounded focus:ring-indigo-500 outline-none" />
+                          </div>
+                          
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">Tasa Anual (%)</label>
+                              <input type="number" step="0.1" value={sim.tasaAnual || ''} onChange={e => setSim({...sim, tasaAnual: Number(e.target.value)})} className="w-full p-1.5 text-sm border border-slate-300 rounded outline-none" />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">Plazo (Años)</label>
+                              <select value={sim.plazoAnos} onChange={e => setSim({...sim, plazoAnos: Number(e.target.value)})} className="w-full p-1.5 text-sm border border-slate-300 rounded outline-none">
+                                <option value={20}>20 Años</option>
+                                <option value={25}>25 Años</option>
+                                <option value={30}>30 Años</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">Pie Simulado (%)</label>
+                            <select value={sim.piePorcentajeSimulacion} onChange={e => setSim({...sim, piePorcentajeSimulacion: Number(e.target.value)})} className="w-full p-1.5 text-sm border border-slate-300 rounded outline-none">
+                                <option value={10}>10%</option>
+                                <option value={15}>15%</option>
+                                <option value={20}>20%</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Info de la propiedad calculada */}
+                      {simResult && (
+                        <div className="bg-indigo-50 p-3 rounded-lg border border-indigo-100">
+                          <div className="flex justify-between items-center text-xs mb-1">
+                            <span className="text-indigo-600">Dpto. en Pesos:</span>
+                            <span className="font-bold">${Math.round(simResult.dptoPesos).toLocaleString('es-CL')}</span>
+                          </div>
+                          <div className="flex justify-between items-center text-sm font-bold">
+                            <span className="text-indigo-800">Dividendo Est.:</span>
+                            <span className="text-indigo-800">{simResult.dividendoPropiedadUF.toFixed(2)} UF</span>
+                          </div>
+                          <div className="text-right text-[10px] text-indigo-500">
+                            (${Math.round(simResult.dividendoPropiedadCLP).toLocaleString('es-CL')})
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Columna 3: Resultados (Tabla Pie y Elegibilidad) */}
+                    <div className="p-6 lg:w-1/3 bg-white flex flex-col justify-center">
+                      {simResult && (
+                        <>
+                          <div className={`rounded-xl p-4 mb-4 border flex items-center gap-4 ${simResult.esElegible ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}`}>
+                            <div className={`text-4xl ${simResult.esElegible ? 'text-green-500' : 'text-red-500'}`}>
+                              {simResult.esElegible ? <i className="fa-solid fa-circle-check"></i> : <i className="fa-solid fa-circle-xmark"></i>}
+                            </div>
+                            <div>
+                              <h3 className={`text-lg font-bold ${simResult.esElegible ? 'text-green-800' : 'text-red-800'}`}>
+                                {simResult.esElegible ? 'Sujeto de Crédito' : 'Dividendo excede 25%'}
+                              </h3>
+                              <p className="text-xs text-slate-600 mt-1">
+                                Su <strong>capacidad máxima</strong> de dividendo es: <br/>
+                                <span className="font-bold">{simResult.dividendoMaximoUF.toFixed(2)} UF</span> (${Math.round(simResult.dividendoMaximoCLP).toLocaleString('es-CL')})
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Tabla de PIE idéntica al Excel */}
+                          <div className="mt-2">
+                            <h4 className="text-xs font-bold text-slate-500 uppercase mb-2">Escenarios de Pie Requerido</h4>
+                            <div className="rounded-lg overflow-hidden border border-slate-200 text-xs">
+                              <table className="w-full text-left border-collapse">
+                                <thead className="bg-slate-100">
+                                  <tr>
+                                    <th className="p-2 border-b border-slate-200 text-slate-600">PIE</th>
+                                    <th className="p-2 border-b border-slate-200 text-slate-600">UF</th>
+                                    <th className="p-2 border-b border-slate-200 text-slate-600 text-right">PESOS</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {simResult.opcionesPie.map((pie, i) => (
+                                    <tr key={i} className="hover:bg-slate-50">
+                                      <td className="p-2 border-b border-slate-100 font-bold text-fuchsia-700 bg-fuchsia-50/50">{pie.pct}%</td>
+                                      <td className="p-2 border-b border-slate-100 font-medium">{pie.uf.toFixed(2)}</td>
+                                      <td className="p-2 border-b border-slate-100 text-right">${Math.round(pie.pesos).toLocaleString('es-CL')}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* MODULO 2: DASHBOARD STATS Y LISTA DE TAREAS GLOBALES */}
+                <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 mb-8">
+                  
+                  <div className="lg:col-span-3 grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex flex-col justify-center">
+                      <span className="text-slate-500 text-sm font-medium">Total Clientes</span>
+                      <span className="text-2xl font-bold text-slate-800">{stats.total}</span>
+                    </div>
+                    <div className="bg-red-50 p-4 rounded-xl shadow-sm border border-red-100 flex flex-col justify-center">
+                      <span className="text-red-600 text-sm font-medium flex items-center gap-1"><i className="fa-solid fa-circle-exclamation"></i> Urgentes</span>
+                      <span className="text-2xl font-bold text-red-700">{stats.red}</span>
+                    </div>
+                    <div className="bg-yellow-50 p-4 rounded-xl shadow-sm border border-yellow-100 flex flex-col justify-center">
+                      <span className="text-yellow-600 text-sm font-medium flex items-center gap-1"><i className="fa-solid fa-clock"></i> En Espera</span>
+                      <span className="text-2xl font-bold text-yellow-700">{stats.yellow}</span>
+                    </div>
+                    <div className="bg-green-50 p-4 rounded-xl shadow-sm border border-green-100 flex flex-col justify-center">
+                      <span className="text-green-600 text-sm font-medium flex items-center gap-1"><i className="fa-solid fa-circle-check"></i> Avanzando</span>
+                      <span className="text-2xl font-bold text-green-700">{stats.green}</span>
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-1 bg-white rounded-xl shadow-sm border border-slate-200 flex flex-col h-full max-h-48 overflow-hidden">
+                    <div className="p-3 border-b border-slate-100 bg-slate-50 flex items-center gap-2">
+                      <i className="fa-solid fa-square-check text-indigo-600"></i>
+                      <h3 className="text-sm font-bold text-slate-800">Tareas Pendientes</h3>
+                    </div>
+                    <div className="p-3 overflow-y-auto flex-1 space-y-2">
+                      {globalTasks.length === 0 ? (
+                        <p className="text-xs text-slate-400 text-center py-4">Todo al día, excelente trabajo.</p>
+                      ) : (
+                        globalTasks.map(task => (
+                          <div key={task.id} className="flex flex-col gap-1 p-2 bg-slate-50 rounded border border-slate-100 text-xs hover:border-indigo-200 transition-colors">
+                            <div className="flex justify-between items-start">
+                              <span className="font-bold text-slate-700 truncate pr-2" title={task.clientName}>{task.clientName}</span>
+                              <button 
+                                onClick={() => {
+                                  const client = clients.find(c => c.id === task.clientId);
+                                  if (client) {
+                                    handleUpdateClient({...client, tasks: client.tasks.map(t => t.id === task.id ? {...t, completed: true} : t)});
+                                  }
+                                }} 
+                                className="text-slate-400 hover:text-green-600 transition-colors shrink-0" 
+                                title="Marcar como completada"
+                              >
+                                <i className="fa-regular fa-circle"></i>
+                              </button>
+                            </div>
+                            <span className="text-slate-600 line-clamp-2" title={task.text}>{task.text}</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* FILTERS & SEARCH */}
+                <div className="flex flex-col sm:flex-row gap-4 mb-6 justify-between">
+                  <div className="relative w-full sm:w-96">
+                    <i className="fa-solid fa-magnifying-glass absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-400"></i>
+                    <input 
+                      type="text" 
+                      placeholder="Buscar cliente..." 
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      className="w-full pl-10 pr-4 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    {['Todos', 'Comprador', 'Vendedor', 'Arrendatario'].map(type => (
+                      <button
+                        key={type}
+                        onClick={() => setFilterType(type)}
+                        className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                          filterType === type 
+                            ? 'bg-slate-800 text-white' 
+                            : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {type}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* CLIENT LIST (BOARD) */}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {filteredClients.map(client => (
+                    <div 
+                      key={client.id} 
+                      onClick={() => setSelectedClient(client)}
+                      className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 cursor-pointer hover:shadow-md hover:border-indigo-300 transition-all group"
+                    >
+                      <div className="flex justify-between items-start mb-3">
+                        <div>
+                          <h3 className="font-semibold text-lg text-slate-900 group-hover:text-indigo-600 transition-colors">{client.name}</h3>
+                          <span className="text-xs font-medium px-2 py-1 bg-slate-100 text-slate-600 rounded-full inline-block mt-1">
+                            {client.type}
+                          </span>
+                        </div>
+                        <div title={HEALTH_COLORS[client.health].label}>
+                          {HEALTH_COLORS[client.health].icon}
+                        </div>
+                      </div>
+                      
+                      <div className="space-y-2 mt-4 text-sm text-slate-600">
+                        <div className="flex items-center gap-2">
+                          <i className="fa-solid fa-dollar-sign text-slate-400 w-4"></i>
+                          <span>{client.budget}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <i className="fa-solid fa-calendar text-slate-400 w-4"></i>
+                          <span>Etapa: <span className="font-medium text-slate-800">{client.stage}</span></span>
+                        </div>
+                      </div>
+
+                      {/* Progress Bar (Tasks) */}
+                      {client.tasks && client.tasks.length > 0 && (
+                        <div className="mt-5 pt-4 border-t border-slate-100">
+                          <div className="flex justify-between text-xs mb-1 text-slate-500">
+                            <span>Tareas completadas</span>
+                            <span>{client.tasks.filter(t => t.completed).length}/{client.tasks.length}</span>
+                          </div>
+                          <div className="w-full bg-slate-100 rounded-full h-1.5">
+                            <div 
+                              className="bg-indigo-500 h-1.5 rounded-full" 
+                              style={{ width: `${(client.tasks.filter(t => t.completed).length / client.tasks.length) * 100}%` }}
+                            ></div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                
+                {filteredClients.length === 0 && (
+                  <div className="text-center py-12 text-slate-500">
+                    No se encontraron clientes con esos filtros.
+                  </div>
+                )}
+
+              </main>
+
+              {/* --- MODAL DETALLE DE CLIENTE --- */}
+              {selectedClient && (
+                <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                  <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col">
+                    
+                    <div className={`p-6 border-b ${HEALTH_COLORS[selectedClient.health].bg} rounded-t-2xl flex justify-between items-start`}>
+                      <div>
+                        <div className="flex items-center gap-3 mb-1">
+                          <h2 className="text-2xl font-bold text-slate-900">{selectedClient.name}</h2>
+                          <span className={`text-xs font-semibold px-2 py-1 rounded-full bg-white/50 ${HEALTH_COLORS[selectedClient.health].text}`}>
+                            {HEALTH_COLORS[selectedClient.health].label}
+                          </span>
+                        </div>
+                        <p className="text-sm text-slate-700 flex items-center gap-2">
+                          <i className="fa-solid fa-phone"></i> {selectedClient.phone}
+                        </p>
+                      </div>
+                      <button onClick={() => setSelectedClient(null)} className="p-2 bg-white/50 hover:bg-white rounded-full transition-colors text-slate-600">
+                        <i className="fa-solid fa-xmark text-xl"></i>
+                      </button>
+                    </div>
+
+                    <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-8">
+                      <div className="space-y-6">
+                        <div>
+                          <label className="block text-sm font-semibold text-slate-700 mb-2">Estado de Salud (Semáforo)</label>
+                          <div className="flex gap-2">
+                            {['green', 'yellow', 'red'].map(color => (
+                              <button
+                                key={color}
+                                onClick={() => handleUpdateClient({ ...selectedClient, health: color })}
+                                className={`flex-1 py-2 rounded-lg border-2 transition-all flex justify-center ${
+                                  selectedClient.health === color 
+                                    ? `border-${color}-500 ${HEALTH_COLORS[color].bg}` 
+                                    : 'border-transparent bg-slate-100 hover:bg-slate-200'
+                                }`}
+                              >
+                                {HEALTH_COLORS[color].icon}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-sm font-semibold text-slate-700 mb-2">Etapa del Pipeline</label>
+                          <select 
+                            value={selectedClient.stage}
+                            onChange={(e) => handleUpdateClient({ ...selectedClient, stage: e.target.value })}
+                            className="w-full p-2 border border-slate-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                          >
+                            {STAGES.map(stage => <option key={stage} value={stage}>{stage}</option>)}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-sm font-semibold text-slate-700 mb-2">Notas Rápidas</label>
+                          <textarea 
+                            value={selectedClient.notes}
+                            onChange={(e) => handleUpdateClient({ ...selectedClient, notes: e.target.value })}
+                            className="w-full p-3 border border-slate-300 rounded-lg h-32 focus:ring-indigo-500 focus:border-indigo-500 outline-none resize-none"
+                            placeholder="Ej. Esperando tasación del banco..."
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col h-full bg-slate-50 p-4 rounded-xl border border-slate-100">
+                        <h3 className="text-lg font-semibold text-slate-800 flex items-center gap-2 mb-4">
+                          <i className="fa-solid fa-square-check text-indigo-600"></i> Tareas (To-Do)
+                        </h3>
+                        
+                        <div className="flex-1 overflow-y-auto space-y-2 mb-4">
+                          {selectedClient.tasks && selectedClient.tasks.length > 0 ? (
+                            selectedClient.tasks.map(task => (
+                              <div key={task.id} className="flex items-start gap-3 p-2 hover:bg-white rounded-lg group">
+                                <button onClick={() => handleToggleTask(task.id)} className="mt-0.5 text-slate-400 hover:text-indigo-600 transition-colors">
+                                  {task.completed ? <i className="fa-solid fa-circle-check text-green-500 text-lg"></i> : <i className="fa-regular fa-circle text-lg"></i>}
+                                </button>
+                                <span className={`flex-1 text-sm ${task.completed ? 'line-through text-slate-400' : 'text-slate-700'}`}>
+                                  {task.text}
+                                </span>
+                                <button onClick={() => handleDeleteTask(task.id)} className="text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity">
+                                  <i className="fa-solid fa-trash"></i>
+                                </button>
+                              </div>
+                            ))
+                          ) : (
+                            <p className="text-sm text-slate-500 text-center py-4">No hay tareas pendientes.</p>
+                          )}
+                        </div>
+
+                        <div className="mt-auto relative">
+                          <input 
+                            type="text" 
+                            value={newTaskText}
+                            onChange={(e) => setNewTaskText(e.target.value)}
+                            onKeyDown={handleAddTask}
+                            placeholder="Nueva tarea... (Presiona Enter)"
+                            className="w-full text-sm pl-4 pr-10 py-3 border border-slate-300 rounded-lg shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                          />
+                          <i className="fa-solid fa-plus absolute right-4 top-1/2 transform -translate-y-1/2 text-slate-400"></i>
+                        </div>
+                      </div>
+
+                    </div>
+
+                    <div className="p-4 border-t border-slate-100 bg-slate-50 rounded-b-2xl flex justify-between items-center">
+                       <button 
+                        onClick={() => {
+                          if(window.confirm('¿Seguro que deseas eliminar a este cliente?')) {
+                            handleDeleteClient(selectedClient.id);
+                          }
+                        }} 
+                        className="text-red-600 text-sm font-medium hover:text-red-800 flex items-center gap-2"
+                       >
+                         <i className="fa-solid fa-trash"></i> Eliminar Cliente
+                       </button>
+                       <button 
+                        onClick={() => setSelectedClient(null)}
+                        className="bg-slate-800 text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-slate-900 transition-colors"
+                       >
+                         Guardar y Cerrar
+                       </button>
+                    </div>
+
+                  </div>
+                </div>
+              )}
+
+              {/* --- MODAL NUEVO CLIENTE --- */}
+              {isAddModalOpen && (
+                <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                  <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+                    <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50">
+                      <h2 className="text-lg font-bold text-slate-800">Agregar Nuevo Cliente</h2>
+                      <button onClick={() => setIsAddModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                        <i className="fa-solid fa-xmark text-xl"></i>
+                      </button>
+                    </div>
+                    
+                    <form onSubmit={handleAddClient} className="p-6 space-y-4">
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">Nombre Completo</label>
+                        <input required type="text" value={newClient.name} onChange={e => setNewClient({...newClient, name: e.target.value})} className="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-indigo-500 focus:border-indigo-500" />
+                      </div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-sm font-medium text-slate-700 mb-1">Tipo</label>
+                          <select value={newClient.type} onChange={e => setNewClient({...newClient, type: e.target.value})} className="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-indigo-500 focus:border-indigo-500">
+                            <option>Comprador</option>
+                            <option>Vendedor</option>
+                            <option>Arrendatario</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-slate-700 mb-1">Presupuesto/Precio</label>
+                          <input placeholder="Ej: 3000 UF" type="text" value={newClient.budget} onChange={e => setNewClient({...newClient, budget: e.target.value})} className="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-indigo-500 focus:border-indigo-500" />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">Teléfono</label>
+                        <input required type="text" value={newClient.phone} onChange={e => setNewClient({...newClient, phone: e.target.value})} className="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-indigo-500 focus:border-indigo-500" />
+                      </div>
+                      
+                      <div className="pt-4 flex justify-end gap-3 border-t mt-6">
+                        <button type="button" onClick={() => setIsAddModalOpen(false)} className="px-4 py-2 text-slate-600 font-medium hover:bg-slate-100 rounded-lg transition-colors">Cancelar</button>
+                        <button type="submit" className="px-4 py-2 bg-indigo-600 text-white font-medium rounded-lg hover:bg-indigo-700 transition-colors">Crear Cliente</button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+            </div>
+          );
+        }
+
+        // --- RENDERIZADO AL DOM ---
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<CRMRealStateApp />);
+    </script>
+</body>
+</html>
